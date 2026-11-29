@@ -5,7 +5,22 @@ project_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 test_build_dir=$(mktemp -d /tmp/jradio-host-tests.XXXXXX)
 trap 'rm -rf -- "${test_build_dir}"' EXIT
 
-host_cc=${CC:-gcc}
+host_os=$(uname -s)
+if [[ -n ${CC:-} ]]; then
+    host_cc=${CC}
+elif [[ ${host_os} == Darwin ]]; then
+    if ! command -v brew >/dev/null 2>&1; then
+        echo "Homebrew LLVM is required for macOS host tests; install it with 'brew install llvm' or set CC." >&2
+        exit 1
+    fi
+    host_cc="$(brew --prefix llvm)/bin/clang"
+    if [[ ! -x ${host_cc} ]]; then
+        echo "Homebrew LLVM is required for macOS host tests; install it with 'brew install llvm' or set CC." >&2
+        exit 1
+    fi
+else
+    host_cc=gcc
+fi
 common_flags=(
     -std=c17
     -Wall
@@ -108,7 +123,7 @@ run_test() {
     local name=$1
     shift
     local need_locale=false have_text=false have_cjson=false file
-    local extra=(-I"${cjson_include}")
+    local extra=(-I"${cjson_include}") sources=()
     for file in "$@"; do
         case "${file}" in
             */device_text.c) need_locale=true; have_text=true ;;
@@ -116,13 +131,29 @@ run_test() {
                 need_locale=true ;;
             */cJSON.c) have_cjson=true ;;
         esac
+        if [[ ${host_os} == Darwin && ${file} == "${cjson_source}" ]]; then
+            sources+=("${test_build_dir}/cJSON.o")
+        else
+            sources+=("${file}")
+        fi
     done
     if "${need_locale}"; then
         extra+=(components/settings/device_locale.c)
         if ! "${have_text}"; then extra+=(components/settings/device_text.c); fi
-        if ! "${have_cjson}"; then extra+=("${cjson_source}"); fi
+        if ! "${have_cjson}"; then
+            have_cjson=true
+            if [[ ${host_os} == Darwin ]]; then
+                extra+=("${test_build_dir}/cJSON.o")
+            else
+                extra+=("${cjson_source}")
+            fi
+        fi
     fi
-    "${host_cc}" "${common_flags[@]}" "${include_flags[@]}" "$@" "${extra[@]}" \
+    if [[ ${host_os} == Darwin ]] && "${have_cjson}" && [[ ! -f ${test_build_dir}/cJSON.o ]]; then
+        "${host_cc}" "${common_flags[@]}" -Wno-error=deprecated-declarations \
+            -c "${cjson_source}" -o "${test_build_dir}/cJSON.o"
+    fi
+    "${host_cc}" "${common_flags[@]}" "${include_flags[@]}" "${sources[@]}" "${extra[@]}" \
         -o "${test_build_dir}/${name}"
     ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1}" "${test_build_dir}/${name}"
 }

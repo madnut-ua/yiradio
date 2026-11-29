@@ -357,6 +357,12 @@ The browser JavaScript is tested under Node without npm or bundlers. One test
 runs by its own line from the script, or directly:
 `node tests/test_web_playlist.js`.
 
+On macOS, install Homebrew LLVM with `brew install llvm`. The host tests use
+its Clang by default because Apple Clang does not support leak detection;
+the ESP-IDF firmware still uses its own cross-compiler. Set `CC` to select
+another host compiler explicitly. On macOS, deprecation warnings in ESP-IDF's
+third-party cJSON are not treated as errors; project code retains `-Werror`.
+
 ## If something goes wrong
 
 | What you see | Cause | What to do |
