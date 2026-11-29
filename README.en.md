@@ -42,7 +42,7 @@ or from a browser - a phone or a computer on the same network.
 |---|---|
 | Processor | an ESP32-S3 module, 16 MB flash, 8 MB PSRAM |
 | Display | over SPI: ILI9341 or ST7789 320×240, ILI9488 or ST7796S 480×320 - landscape or portrait; ST7789 320×170 (the 1.9" module); NV3007 428×142 (the bar module) |
-| Audio | PCM5102 DAC over I2S, line out, 16-bit stereo, or an SSM3582 amplifier for speakers; optional digital S/PDIF out (coaxial or optical) and control of an amplifier's MUTE |
+| Audio | PCM5102 DAC over I2S, line out, 16-bit stereo, an ES9038Q2M decoder board, or an SSM3582 amplifier for speakers; optional digital S/PDIF out (coaxial or optical) and control of an amplifier's MUTE |
 | Media | a USB stick (USB Host) and microSD; FAT16/FAT32 |
 | Network | 2.4 GHz Wi-Fi, up to five saved networks |
 | Controls | an encoder with a button, four buttons, an IR remote (any, learned) |
@@ -68,9 +68,9 @@ The full pinout and the choice of parts are in [Hardware](doc/hardware.en.md).
 | **Screensaver** | Dimming, a black screen, or a drifting clock with the date, the weather and the track title |
 | **Themes** | Standard, high-contrast for displays whose text looks washed out, or your own - six colours picked on the web |
 | **Quick panel** | A window over the player: the sleep timer, the alarm, the brightness, the tone, loudness, the BT speaker - without leaving the screen |
-| **Alarm clock** | Internet radio, FM or the last source at a set time on chosen weekdays at its own volume, switching off at a set time; a sleeping device wakes itself; SmartStart - after a power cut it carries on as it was, or as the schedule says |
+| **Alarm clock** | Internet radio, FM or the last source at a set time on chosen weekdays at its own volume, switching off at a set time; the volume comes up gently; a sleeping device wakes itself; SmartStart - after a power cut it carries on as it was, or as the schedule says |
 | **Touch screen** | The FT6336U panel on the ST7796S module: tap and scroll in menus and lists, gestures on the player screen, settings' values with a sideways drag |
-| **Sleep timer** | 15-120 minutes, then a fade-out and sleep; on boards with a sleep button or IR wake |
+| **Sleep timer** | 15-120 minutes, then a fade-out and sleep, or only the sound stopped - the screen with the clock and the weather stays on; sleep on boards with a sleep button or IR wake |
 | **Deep sleep** | Holding a button shuts the device down; the same button or the remote wakes it. With a power switch the whole periphery goes dark |
 | **Resume** | After power-on continues what was playing: the station, the track, the server folder |
 | **Two languages** | Russian and English - on the screen and in the browser, switched on the fly |

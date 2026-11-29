@@ -327,7 +327,15 @@
                     <button type="button" class="day-chip" data-day="0" data-i18n="alarm.sun">Sun</button>
                   </div>
                 </div>
-                <p class="field-note" id="device-alarm-off-note" hidden data-i18n="alarm_off.note">At this time the sound fades out and the radio sleeps until the next alarm, however it was turned on.</p>
+                <p class="field-note" id="device-alarm-off-note" hidden data-i18n="alarm_off.note">At this time the sound fades out, however the radio was turned on.</p>
+                <div class="device-row">
+                  <label for="device-timer-off" data-i18n="timer_off.label">Then</label>
+                  <select id="device-timer-off" data-field="timer_off">
+                    <option value="sleep" data-i18n="timer_off.sleep">Deep sleep</option>
+                    <option value="pause" data-i18n="timer_off.pause">Only stop the sound</option>
+                  </select>
+                </div>
+                <p class="field-note" data-i18n="timer_off.note">The sleep timer ends the same way. In deep sleep everything goes dark and the radio waits for the next alarm. If only the sound is stopped, the screen, the clock, the weather and the web page keep working. The sleep button always switches the radio off.</p>
               </div>
 
               <div class="device-group">
@@ -460,6 +468,10 @@
                 <div class="device-row" id="device-theme-saver-row" hidden>
                   <label for="device-theme-saver" data-i18n="settings.theme_saver">Screensaver background</label>
                   <input id="device-theme-saver" type="color" data-field="theme_saver">
+                </div>
+                <div class="device-row" id="device-theme-source-row" hidden>
+                  <label for="device-theme-source" data-i18n="settings.theme_source">Active source</label>
+                  <input id="device-theme-source" type="color" data-field="theme_source">
                 </div>
                 <div class="settings-actions" id="device-theme-reset-row" hidden>
                   <button id="device-theme-reset" class="secondary-button" type="button" data-i18n="settings.theme_reset">Reset to standard colours</button>

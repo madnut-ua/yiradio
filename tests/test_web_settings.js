@@ -103,7 +103,8 @@ const ids = [
   'device-theme-secondary', 'device-theme-secondary-row',
   'device-theme-dim', 'device-theme-dim-row',
   'device-theme-accent', 'device-theme-accent-row',
-  'device-theme-saver', 'device-theme-saver-row',
+  'device-theme-saver', 'device-theme-saver-row', 'device-theme-source',
+  'device-theme-source-row',
   'device-fm-gain', 'device-fm-gain-value', 'device-fm-gain-block',
   'device-spdif-output', 'device-spdif-block', 'device-soft-start',
   'device-screensaver', 'device-screensaver-after', 'device-idle-brightness',
@@ -118,6 +119,7 @@ const ids = [
   'device-alarm-source', 'device-alarm-source-row', 'device-alarm-fm-station',
   'device-alarm-fm-station-row', 'device-alarm-off', 'device-alarm-off-time',
   'device-alarm-off-time-row', 'device-alarm-off-days-row', 'device-alarm-off-note',
+  'device-timer-off',
   'device-weather', 'device-weather-latitude', 'device-weather-longitude',
   'device-weather-key', 'device-weather-key-row', 'device-weather-now-row',
   'device-weather-now',
@@ -207,7 +209,7 @@ let settingsReply = {
   tone_bass: 4, tone_treble: -3, loudness: 'off', loudness_treble: true, tone_min: -12, tone_max: 12,
   theme_ground: '#000000', theme_text: '#ffffff', theme_artist: '#e8e8e8',
   theme_secondary: '#e0e6ea', theme_dim: '#b0bec5', theme_accent: '#ffb74d',
-  theme_saver: '#000000',
+  theme_saver: '#000000', theme_source: '#ffb74d',
   brightness: 45, volume: 62,
   available: {home_screen: true, yandex_music: false, dlna: true, bt_output: true},
   brightness_min: 10, brightness_max: 90, volume_step_min: 1, volume_step_max: 20,
@@ -720,6 +722,8 @@ function lastYandexTimer() {
   assert.equal(elements['#device-theme-dim-row'].hidden, false);
   assert.equal(elements['#device-theme-saver'].value, '#000000');
   assert.equal(elements['#device-theme-saver-row'].hidden, false);
+  assert.equal(elements['#device-theme-source'].value, '#ffb74d');
+  assert.equal(elements['#device-theme-source-row'].hidden, false);
   assert.equal(elements['#device-theme-reset-row'].hidden, false);
   assert.equal(elements['#device-volume-step'].value, '7');
   assert.equal(elements['#device-volume-step-value'].textContent, '7');
@@ -1140,6 +1144,17 @@ function lastYandexTimer() {
                                            call.options.method === 'POST')
       .at(-1).options.body),
     {field: 'screensaver_when', value: 'idle'});
+  // What the sleep timer ends in: a word too, and never hidden.
+  settingsReply = {...settingsReply, timer_off: 'pause'};
+  elements['#device-timer-off'].value = 'pause';
+  elements['#device-timer-off'].emit('change');
+  await settle();
+  assert.deepEqual(
+    JSON.parse(fetchCalls.filter((call) => call.url === '/api/settings' &&
+                                           call.options &&
+                                           call.options.method === 'POST')
+      .at(-1).options.body),
+    {field: 'timer_off', value: 'pause'});
   /* The carousel brings its direction switch with it, and the switch posts a
      bool like any other. */
   settingsReply = {...settingsReply, home_screen: 'feed'};

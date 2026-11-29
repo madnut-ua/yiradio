@@ -175,9 +175,11 @@
     /* The output is always there: a player without one is no player. The
        SSM3582 is a class-D amplifier with an I2S input in the DAC's place, set
        up over I2C0 - its bus, the address its ADDR0/ADDR1 strap and the
-       analogue gain (13 dB already swings 6.3 V peak) are its rows alone.
-       "none" is S/PDIF alone, for a board that goes to a receiver. */
-    {key: 'dac', kind: 'choice', device: 'dac', options: ['pcm5102', 'ssm3582', 'max98357a', 'none'], dflt: 'pcm5102', define: 'AUDIO_DAC'},
+       analogue gain (13 dB already swings 6.3 V peak) are its rows alone. The
+       ES9038Q2M is a decoder board on four wires, with its own clock and no
+       setup bus. "none" is S/PDIF alone, for a board that goes to a receiver. */
+    {key: 'dac', kind: 'choice', device: 'dac',
+     options: ['pcm5102', 'ssm3582', 'max98357a', 'es9038q2m', 'none'], dflt: 'pcm5102', define: 'AUDIO_DAC'},
     {key: 'dac_i2s', kind: 'choice', device: 'dac', options: ['0'], dflt: '0', bus: 'i2s',
      when: (values) => values.dac !== 'none'},
     /* The SSM3582 is powered down over I2C and has no such pin. */
@@ -373,6 +375,16 @@
     return null;
   }
 
+  /* A pin one field cannot take although others may. The divider to an RCA
+     socket holds the S/PDIF pin near ground through some hundred ohms, and
+     GPIO 0 low at reset is the ROM's download mode: the radio stopped
+     starting for a user who chose it. The other strapping pins read low as
+     their default and boot as usual. */
+  function fieldPinRefusal(key, gpio) {
+    if (key === 'spdif_out' && gpio === 0) return 'spdif_on_boot_pin';
+    return null;
+  }
+
   /* A device is on the board when its enabling key is not "none" - a type for
      the chips, the defining pin for the rest. The buses, the display, the
      encoder, the DAC and the buttons are always there. */
@@ -424,6 +436,9 @@
     const next = {...values, [key]: value};
     // Going with its card: nothing on the page could switch it off afterwards.
     if (key === 'display' && !deviceOffered(next, 'touch')) return setDeviceEnabled(next, 'touch', false);
+    /* The mute line is the PCM5102's; another DAC has no such pin to drive, so
+       a wire left from it goes with the chip. */
+    if (key === 'dac' && value !== 'pcm5102') next.dac_mute = NONE;
     if (key !== 'fm_i2s') return next;
     if (isNone(value)) {
       if (!deviceEnabled(next, 'adc')) next.i2s0_din = NONE;
@@ -566,6 +581,8 @@
     if (values.dac === 'none' && isNone(values.spdif_out)) {
       errors.push({code: 'pin_missing', key: 'spdif_out'});
     }
+    const spdifRefusal = fieldPinRefusal('spdif_out', pinValue(values.spdif_out));
+    if (spdifRefusal) errors.push({code: spdifRefusal, key: 'spdif_out', gpio: 0});
 
     /* One input line, one source of what comes down it. */
     if (deviceEnabled(values, 'adc') && deviceEnabled(values, 'fm') && !isNone(values.fm_i2s)) {
@@ -957,7 +974,7 @@
   return {
     NONE, RESET, UNSET, FORMAT, FIELDS, FIELD_BY_KEY, DEVICES, BUSES, HEADER, MODULES, DISPLAYS,
     RTC_GPIO_MAX, USB_PINS,
-    defaults, headerPins, headerGpios, pinNote, deviceEnabled, deviceOffered, setDeviceEnabled, changeValue, valueOf,
+    defaults, headerPins, headerGpios, pinNote, fieldPinRefusal, deviceEnabled, deviceOffered, setDeviceEnabled, changeValue, valueOf,
     busOf, busUsed, signals, pinMap, validate, toCsv, parseCsv, toHeader, parseHeader, isNone, pinValue,
   };
 });

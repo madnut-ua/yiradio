@@ -357,27 +357,57 @@ static void test_what_the_power_coming_back_decides(void)
     no_off.enabled = false;
 
     // Switched off, or not a power-on: nothing changes.
-    assert(power_restore_decide(false, true, POWER_MARK_ASLEEP, &alarm, &off, true, TUE, 3, 0) ==
+    assert(power_restore_decide(false, true, POWER_MARK_ASLEEP, &alarm, &off, false, true, TUE, 3, 0) ==
            POWER_RESTORE_BOOT);
-    assert(power_restore_decide(true, false, POWER_MARK_ASLEEP, &alarm, &off, true, TUE, 3, 0) ==
+    assert(power_restore_decide(true, false, POWER_MARK_ASLEEP, &alarm, &off, false, true, TUE, 3, 0) ==
            POWER_RESTORE_BOOT);
     // The schedule wins over the mark, both ways.
-    assert(power_restore_decide(true, true, POWER_MARK_AWAKE, &alarm, &off, true, TUE, 3, 0) ==
+    assert(power_restore_decide(true, true, POWER_MARK_AWAKE, &alarm, &off, false, true, TUE, 3, 0) ==
            POWER_RESTORE_SLEEP);
-    assert(power_restore_decide(true, true, POWER_MARK_ASLEEP, &alarm, &off, true, TUE, 12, 0) ==
+    assert(power_restore_decide(true, true, POWER_MARK_ASLEEP, &alarm, &off, false, true, TUE, 12, 0) ==
            POWER_RESTORE_PLAY);
     // And waits for a clock to decide by.
-    assert(power_restore_decide(true, true, POWER_MARK_ASLEEP, &alarm, &off, false, 0, 0, 0) ==
+    assert(power_restore_decide(true, true, POWER_MARK_ASLEEP, &alarm, &off, false, false, 0, 0, 0) ==
            POWER_RESTORE_WAIT_FOR_CLOCK);
-    assert(power_restore_decide(true, true, POWER_MARK_WAITING, &alarm, &off, true, TUE, 12, 0) ==
+    assert(power_restore_decide(true, true, POWER_MARK_WAITING, &alarm, &off, false, true, TUE, 12, 0) ==
            POWER_RESTORE_PLAY);
     // No schedule: the mark, and no clock needed.
-    assert(power_restore_decide(true, true, POWER_MARK_AWAKE, &alarm, &no_off, false, 0, 0, 0) ==
+    assert(power_restore_decide(true, true, POWER_MARK_AWAKE, &alarm, &no_off, false, false, 0, 0, 0) ==
            POWER_RESTORE_PLAY);
-    assert(power_restore_decide(true, true, POWER_MARK_ASLEEP, &alarm, &no_off, false, 0, 0, 0) ==
+    assert(power_restore_decide(true, true, POWER_MARK_ASLEEP, &alarm, &no_off, false, false, 0, 0, 0) ==
            POWER_RESTORE_SLEEP);
-    assert(power_restore_decide(true, true, POWER_MARK_WAITING, &alarm, &no_off, false, 0, 0,
+    assert(power_restore_decide(true, true, POWER_MARK_WAITING, &alarm, &no_off, false, false, 0, 0,
                                 0) == POWER_RESTORE_SLEEP);
+    /* The timer ending in a pause: the schedule's "off" is an awake radio
+     * with its sound stopped, "on" still plays. */
+    assert(power_restore_decide(true, true, POWER_MARK_AWAKE, &alarm, &off, true, true, TUE, 3, 0) ==
+           POWER_RESTORE_QUIET);
+    assert(power_restore_decide(true, true, POWER_MARK_PAUSED, &alarm, &off, true, true, TUE, 12,
+                                0) == POWER_RESTORE_PLAY);
+    // Without a schedule, the mark the timer's pause left.
+    assert(power_restore_decide(true, true, POWER_MARK_PAUSED, &alarm, &no_off, true, false, 0, 0,
+                                0) == POWER_RESTORE_QUIET);
+    assert(power_restore_decide(true, true, POWER_MARK_PAUSED, &alarm, &no_off, false, false, 0, 0,
+                                0) == POWER_RESTORE_QUIET);
+}
+
+static void test_the_alarm_rises_from_silence(void)
+{
+    assert(alarm_rise_volume(40U, 0U) == 0U);
+    assert(alarm_rise_volume(40U, 1U) == 1U);
+    assert(alarm_rise_volume(40U, ALARM_RISE_MS / 2U) == 20U);
+    assert(alarm_rise_volume(40U, ALARM_RISE_MS - 1U) == 40U);
+    assert(alarm_rise_volume(40U, ALARM_RISE_MS) == 40U);
+    assert(alarm_rise_volume(40U, 3600000U) == 40U);
+    assert(alarm_rise_volume(100U, ALARM_RISE_MS / 4U) == 25U);
+    assert(alarm_rise_volume(0U, 5000U) == 0U);
+    // Never down on the way up.
+    uint8_t last = 0U;
+    for (uint32_t ms = 0U; ms <= ALARM_RISE_MS; ms += 10U) {
+        const uint8_t now = alarm_rise_volume(100U, ms);
+        assert(now >= last && now <= 100U);
+        last = now;
+    }
 }
 
 int main(void)
@@ -400,6 +430,7 @@ int main(void)
     test_the_timer_armed_when_going_to_sleep();
     test_what_the_quiet_wake_decides();
     test_the_time_text();
+    test_the_alarm_rises_from_silence();
     puts("alarm_schedule tests passed");
     return 0;
 }

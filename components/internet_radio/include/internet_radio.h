@@ -14,7 +14,10 @@
 typedef struct {
     internet_radio_state_t state;
     size_t station_index;
-    char station[32];
+    /* 64, as the snapshot's context it is copied into (PLAYER_NAME_MAX_LEN).
+     * At 32 the 31 bytes held a Windows-1251 icy-name whole but only half of
+     * it once read as UTF-8, two bytes a letter: "Радио Олимп, Челя". */
+    char station[64];
     char title[INTERNET_RADIO_TITLE_MAX_LEN];
     char codec[8];
     uint16_t bitrate_kbps;
@@ -64,6 +67,14 @@ bool internet_radio_start_track_chain(const char *display_name,
 /* Ends the current track early and moves the chain on. False when what is
  * playing is not a chain: a station has no next track, only a next station. */
 bool internet_radio_skip_track(void);
+
+/* Whether the chain's current track can be jumped in: playing, its length in
+ * bytes known, and a format that picks up at any byte (MP3, ADTS AAC). */
+bool internet_radio_track_seekable(void);
+/* Jumps to `seconds` into the current track, `total_seconds` long - the
+ * source knows the length, the radio only the bytes. The jump is made by the
+ * decode task; false when the track cannot be jumped in. */
+bool internet_radio_seek_track(uint32_t seconds, uint32_t total_seconds);
 
 /* The listener's nudge for the station playing, in whole decibels, held to
  * AUDIO_LEVEL_NUDGE_LIMIT_DB and kept with what the levelling measured for

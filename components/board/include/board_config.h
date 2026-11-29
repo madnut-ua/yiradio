@@ -166,6 +166,10 @@ typedef enum {
     BOARD_ISSUE_BT_NEEDS_DIN,
     // No DAC, and Bluetooth with no line into the S3: a phone would play nowhere.
     BOARD_ISSUE_BT_NEEDS_DIN_NO_DAC,
+    /* S/PDIF on GPIO 0: the coaxial divider ties it to ground, the chip
+     * reads that at reset as "download mode" and never starts - a user's
+     * radio, 2026-11-24. */
+    BOARD_ISSUE_SPDIF_ON_BOOT_PIN,
     // Warnings: the board works, but not the way its builder expects.
     BOARD_ISSUE_SLEEP_NOT_RTC,
     BOARD_ISSUE_IR_NOT_RTC,
@@ -231,9 +235,9 @@ void board_config_parse_csv(const char *text, size_t length, board_config_t *con
 void board_config_validate(const board_config_t *config, board_config_report_t *report);
 
 /* Whether a file naming the DAC `wired` suits a binary built for `built`.
- * The I2S format is compiled for one DAC, but the SSM3582 takes the PCM5102's
- * - its wider slots are set at run time - so either binary serves either
- * chip, and the web flasher's one firmware per panel serves both. */
+ * The I2S format is compiled for one DAC, but the SSM3582 and the ES9038Q2M
+ * take the PCM5102's - their wider slots are set at run time - so one binary
+ * serves all three, and the web flasher's one firmware per panel serves them. */
 bool board_config_dac_fits(uint8_t wired, uint8_t built);
 
 /* A DISPLAY_* id as board.csv, the editor and the release files name it:

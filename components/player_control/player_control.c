@@ -900,6 +900,13 @@ static bool player_bt_open(void)
 static void player_bt_close(void)
 {
     (void)bt_link_pairing(false);
+    /* Through the S3, its output goes quiet before the module is told to
+     * stop. The other way round the pipe went on reading the data line for
+     * as long as its stop takes, while the module wound down and let go of
+     * its pin - and played what it read: a buzz, "ЗЗЗыЗЗы", on leaving
+     * Bluetooth for another source or for sleep (forum, 2026-11-26). */
+    const bool through_s3 = board_bt_through_s3();
+    if (through_s3) player_bt_pipe_run(false);
     const esp_err_t err = bt_link_set_mode(JBT_MODE_OFF, PLAYER_BT_MODE_TIMEOUT_MS);
     if (err != ESP_OK) {
         /* Taking the bus back over a module still driving it would be two
@@ -908,11 +915,7 @@ static void player_bt_close(void)
          * the remaining case, a module that answers late. */
         ESP_LOGW(TAG, "bluetooth: module did not release the bus: %s", esp_err_to_name(err));
     }
-    if (board_bt_through_s3()) {
-        player_bt_pipe_run(false);
-    } else {
-        (void)board_audio_reclaim_bus();
-    }
+    if (!through_s3) (void)board_audio_reclaim_bus();
     album_art_clear();
 }
 
@@ -2262,6 +2265,14 @@ static void player_control_task(void *arg)
             // a jump is only a jump. Asked for on a paused file - which only
             // the web UI can arrange - the request waits and lands on the pass
             // that resumes it.
+            if (snapshot.active_source == AUDIO_SOURCE_DLNA) {
+                if (!dlna_source_playing_byte_seek() ||
+                    !internet_radio_seek_track(command.position_seconds,
+                                               dlna_source_playing_seconds())) {
+                    ESP_LOGW(TAG, "this track cannot be jumped in");
+                }
+                break;
+            }
             (void)file_player_seek(command.position_seconds);
             break;
         case PLAYER_OPERATION_NEXT_TRACK:
@@ -2957,6 +2968,19 @@ bool player_control_track_progress(uint32_t *elapsed_seconds, uint32_t *total_se
     *elapsed_seconds = status.elapsed_seconds;
     *total_seconds = status.total_seconds;
     return true;
+}
+
+bool player_control_track_seekable(void)
+{
+    const audio_source_t source =
+        (audio_source_t)atomic_load_explicit(&s_active_source, memory_order_acquire);
+    uint32_t elapsed = 0U;
+    uint32_t total = 0U;
+    if (!player_control_track_progress(&elapsed, &total) || total == 0U) return false;
+    if (source == AUDIO_SOURCE_DLNA) {
+        return dlna_source_playing_byte_seek() && internet_radio_track_seekable();
+    }
+    return audio_source_is_files(source);
 }
 
 bool player_control_track_tags(audio_tags_t *tags)

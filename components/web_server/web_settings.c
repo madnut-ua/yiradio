@@ -43,7 +43,7 @@ static const char *const k_loudness_names[] = {WEB_SETTINGS_LOUDNESS_NAMES};
 /* The custom colours' names on the page, in the order they are stored. */
 static const char *const k_theme_color_names[DEVICE_THEME_COLORS] = {
     "theme_ground", "theme_text",   "theme_artist", "theme_secondary",
-    "theme_dim",    "theme_accent", "theme_saver",
+    "theme_dim",    "theme_accent", "theme_saver",     "theme_source",
 };
 
 static const field_descriptor_t k_fields[] = {
@@ -84,6 +84,7 @@ static const field_descriptor_t k_fields[] = {
     {"theme_dim", WEB_SETTINGS_FIELD_THEME_DIM, {NULL}, false, true},
     {"theme_accent", WEB_SETTINGS_FIELD_THEME_ACCENT, {NULL}, false, true},
     {"theme_saver", WEB_SETTINGS_FIELD_THEME_SAVER, {NULL}, false, true},
+    {"theme_source", WEB_SETTINGS_FIELD_THEME_SOURCE, {NULL}, false, true},
     {"theme_reset", WEB_SETTINGS_FIELD_THEME_RESET, {NULL}, false, false},
     {"alarm_enabled", WEB_SETTINGS_FIELD_ALARM_ENABLED, {NULL}, false, false},
     {"alarm_time", WEB_SETTINGS_FIELD_ALARM_TIME, {NULL}, false, true},
@@ -103,6 +104,7 @@ static const field_descriptor_t k_fields[] = {
     {"spdif_output", WEB_SETTINGS_FIELD_SPDIF_OUTPUT, {NULL}, false, false},
     {"soft_start", WEB_SETTINGS_FIELD_SOFT_START, {NULL}, false, false},
     {"screensaver_when", WEB_SETTINGS_FIELD_SCREENSAVER_WHEN, {"always", "idle"}, false, false},
+    {"timer_off", WEB_SETTINGS_FIELD_TIMER_OFF, {"sleep", "pause"}, false, false},
 };
 
 /* A provider the page has no name for - a newer card - reads as off, which is
@@ -144,7 +146,7 @@ static bool parse_value(const field_descriptor_t *descriptor, const cJSON *value
         /* A colour is the one text this layer can judge on its own: there is
          * no table to look it up in, only whether it is one. */
         if (descriptor->field >= WEB_SETTINGS_FIELD_THEME_GROUND &&
-            descriptor->field <= WEB_SETTINGS_FIELD_THEME_SAVER) {
+            descriptor->field <= WEB_SETTINGS_FIELD_THEME_SOURCE) {
             uint32_t rgb = 0U;
             return device_settings_parse_color(change->text, &rgb);
         }
@@ -321,7 +323,8 @@ bool web_settings_apply(device_settings_t *settings,
     case WEB_SETTINGS_FIELD_THEME_SECONDARY:
     case WEB_SETTINGS_FIELD_THEME_DIM:
     case WEB_SETTINGS_FIELD_THEME_ACCENT:
-    case WEB_SETTINGS_FIELD_THEME_SAVER: {
+    case WEB_SETTINGS_FIELD_THEME_SAVER:
+    case WEB_SETTINGS_FIELD_THEME_SOURCE: {
         uint32_t rgb = 0U;
         if (!device_settings_parse_color(change->text, &rgb)) return false;
         return device_settings_set_theme_color(
@@ -377,6 +380,9 @@ bool web_settings_apply(device_settings_t *settings,
         // The choice's index: 0 "always", 1 "idle", as device_screensaver_when_t counts.
         return device_settings_set_screensaver_when(settings,
                                                     (device_screensaver_when_t)change->value);
+    case WEB_SETTINGS_FIELD_TIMER_OFF:
+        // 0 "sleep", 1 "pause", as device_timer_off_t counts.
+        return device_settings_set_timer_off(settings, (device_timer_off_t)change->value);
     case WEB_SETTINGS_FIELD_OPENWEATHERMAP_KEY:
         /* Not the card's: the handler routes it to the key file. */
         return false;
@@ -424,6 +430,7 @@ void web_settings_make_view(web_settings_view_t *view,
         .screensaver_when = (uint8_t)settings->screensaver_when,
         .alarm = settings->alarm,
         .alarm_off = settings->alarm_off,
+        .timer_off = (uint8_t)settings->timer_off,
         .tone_bass = (int8_t)settings->tone_bass,
         .tone_treble = (int8_t)settings->tone_treble,
         .loudness = settings->loudness,
@@ -476,6 +483,7 @@ bool web_settings_view_equal(const web_settings_view_t *left,
            left->screensaver_seconds == right->screensaver_seconds &&
            left->screensaver_brightness == right->screensaver_brightness &&
            left->screensaver_when == right->screensaver_when &&
+           left->timer_off == right->timer_off &&
            left->alarm.enabled == right->alarm.enabled &&
            left->alarm.hour == right->alarm.hour &&
            left->alarm.minute == right->alarm.minute &&
@@ -574,6 +582,8 @@ static void write_body(web_json_writer_t *writer, const web_settings_view_t *vie
     web_json_literal(writer, ",\"screensaver_when\":");
     web_json_string(writer, view->screensaver_when == DEVICE_SCREENSAVER_WHEN_IDLE ? "idle"
                                                                                   : "always");
+    web_json_literal(writer, ",\"timer_off\":");
+    web_json_string(writer, view->timer_off == DEVICE_TIMER_OFF_PAUSE ? "pause" : "sleep");
     /* Flat members under the names the page posts back, the way every
      * other setting here reads: the page's field table is then one line per
      * row and needs no special case, and the player's indicator reads the two

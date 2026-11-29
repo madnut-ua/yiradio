@@ -175,16 +175,21 @@ static bool device_settings_fm_frequency_valid(unsigned long khz)
     return khz >= 87000UL && khz <= 108000UL;
 }
 
-/* The standard theme's seven, pinned in ui_theme.c as well - this layer knows
+/* The standard theme's eight, pinned in ui_theme.c as well - this layer knows
  * nothing of the screen, and test_device_settings and test_ui_theme hold the
  * two copies to the same numbers. */
 const uint32_t device_theme_default_colors[DEVICE_THEME_COLORS] = {
-    0x101820, 0xFFFFFF, 0xB0BEC5, 0xB0BEC5, 0x78909C, 0xF2A33C, 0x000000,
+    0x101820, 0xFFFFFF, 0xB0BEC5, 0xB0BEC5, 0x78909C, 0xF2A33C, 0x000000, 0xF2A33C,
 };
 
 /* The colours a line written before the screensaver's ground was one of them
  * holds: the rest keep the defaults, which is the black it had then. */
 #define THEME_COLORS_BEFORE_SAVER 6U
+/* And before the lit source had its own: it takes the line's accent, which
+ * is what it was drawn in, not the standard one. */
+#define THEME_COLORS_BEFORE_SOURCE 7U
+#define THEME_COLOR_ACCENT 5U
+#define THEME_COLOR_SOURCE 7U
 
 bool device_settings_parse_color(const char *text, uint32_t *rgb)
 {
@@ -209,7 +214,8 @@ bool device_settings_parse_color(const char *text, uint32_t *rgb)
 /* "101820 FFFFFF ..." - spaces, since a value may not hold the comma that
  * ends a key. All or none: a line with one bad colour leaves the defaults,
  * not a theme with a hole in it. Six is all from a build before the
- * screensaver had a colour, and keeps the theme someone made then. */
+ * screensaver had a colour, seven from one before the lit source had, and
+ * both keep the theme someone made then. */
 static bool theme_colors_from_text(const char *text, uint32_t colors[DEVICE_THEME_COLORS])
 {
     uint32_t parsed[DEVICE_THEME_COLORS];
@@ -230,7 +236,11 @@ static bool theme_colors_from_text(const char *text, uint32_t colors[DEVICE_THEM
         ++count;
         cursor += length;
     }
-    if (count != DEVICE_THEME_COLORS && count != THEME_COLORS_BEFORE_SAVER) return false;
+    if (count != DEVICE_THEME_COLORS && count != THEME_COLORS_BEFORE_SOURCE &&
+        count != THEME_COLORS_BEFORE_SAVER) {
+        return false;
+    }
+    if (count < DEVICE_THEME_COLORS) parsed[THEME_COLOR_SOURCE] = parsed[THEME_COLOR_ACCENT];
     memcpy(colors, parsed, sizeof(parsed));
     return true;
 }
@@ -510,6 +520,11 @@ bool device_settings_init_at(device_settings_t *settings, const char *path)
     if (read_value(&csv, "screensaver_when", value, sizeof(value))) {
         settings->screensaver_when =
             strcmp(value, "idle") == 0 ? DEVICE_SCREENSAVER_WHEN_IDLE : DEVICE_SCREENSAVER_ALWAYS;
+    }
+    // Anything but "pause" is deep sleep, which is what a card from before it does.
+    if (read_value(&csv, "timer_off", value, sizeof(value))) {
+        settings->timer_off =
+            strcmp(value, "pause") == 0 ? DEVICE_TIMER_OFF_PAUSE : DEVICE_TIMER_OFF_SLEEP;
     }
     if (read_value(&csv, "screensaver_brightness", value, sizeof(value))) {
         char *end = NULL;
@@ -1380,6 +1395,17 @@ bool device_settings_set_screensaver_when(device_settings_t *settings,
         return false;
     }
     settings->screensaver_when = when;
+    return true;
+}
+
+bool device_settings_set_timer_off(device_settings_t *settings, device_timer_off_t mode)
+{
+    if (settings == NULL || mode > DEVICE_TIMER_OFF_PAUSE) return false;
+    if (settings->timer_off == mode) return true;
+    if (!save_value(settings, "timer_off", mode == DEVICE_TIMER_OFF_PAUSE ? "pause" : "sleep")) {
+        return false;
+    }
+    settings->timer_off = mode;
     return true;
 }
 

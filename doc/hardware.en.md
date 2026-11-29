@@ -9,7 +9,7 @@
 | Processor | an ESP32-S3 module with 16 MB flash and 8 MB PSRAM (e.g. ESP32-S3-WROOM-1 N16R8; the N16R8V / N32R8V with 1.8 V memory do too - their GPIO 47 and 48 swing 1.8 V, which the Hardware editor flags) | yes |
 | Display | over SPI: ILI9341 or ST7789 320×240, ILI9488 or ST7796S 480×320, ST7789 320×170 | yes |
 | Encoder | rotary, with a push button | yes |
-| DAC | PCM5102 (a module with line out) or the SSM3582 amplifier | yes |
+| DAC | PCM5102 (a module with line out), an ES9038Q2M decoder board or the SSM3582 amplifier | yes |
 | Buttons | four tactile: sleep, quick panel, previous, next | no |
 | USB stick | a USB-A socket on the D−/D+ pins | no |
 | microSD | a slot over SPI | no |
@@ -151,6 +151,11 @@ tested.
 If the panel stands differently from what was expected, the picture can be
 mirrored vertically and horizontally in the device's settings - no rebuild.
 
+**An ILI9488 with an IPS glass** runs on the same firmware as a TN one: the
+driver starts the chip with the IPS set, and a TN glass looks the same with
+it. One thing differs: an IPS glass shows a negative without inversion, so for
+it "Invert colours" is switched on in the settings.
+
 ## Audio
 
 The **PCM5102** runs over I2S without MCLK: 16-bit stereo slots, BCLK = 32 × Fs.
@@ -216,10 +221,48 @@ S3](#sound-through-the-s3). The jradio-bt module on its own clocks the bus at
 32 x Fs, and this amplifier wants at least 50 x Fs, so without that wire the
 speakers stay silent. The configurator will not accept such a board.
 
+### The ES9038Q2M decoder board
+
+In the PCM5102's place a ready-made ES9038Q2M decoder board can go: it clocks
+itself and asks for no MCLK from the ESP32. In the configurator it is the
+"ES9038Q2M" DAC, in `board.csv` it is `dac,es9038q2m`, in `board_options.h` it is
+`AUDIO_DAC DAC_ES9038Q2M`. Four wires:
+
+| Board | ESP32-S3 |
+|---|---|
+| DATA | I2S DOUT (16) |
+| FSCLK (= LRCK) | I2S LRCK (17) |
+| BCLK | I2S BCLK (18) |
+| GND | GND |
+
+- **Power from a supply of its own, as the board's description says.** The board
+  and the ESP32 share a ground - without it the signal levels float.
+- **32-bit slots, BCLK = 64 x Fs; the data in them is 16-bit.** A board with
+  its own crystal expects a 32-bit word: picked as "PCM5102", with the narrow
+  slots (BCLK = 32 x Fs), it rasps.
+- The ESP32-S3's I2S levels are 3.3 V. If the board's inputs are 5 V parts, the
+  three signals need a level shifter.
+- DSD512 and 32-bit / 384 kHz are the board's own abilities; jRadio only sends
+  16-bit PCM over I2S, as with the PCM5102. The gain is the board's analogue
+  section and its output.
+- **I2C is optional.** Most boards bring out only the I2S pins, and nothing
+  more is needed. If wires have been run from the chip's own SDA and SCL, put
+  them on the I2C0 bus - the tuner's and the clock's pins (`i2c0_sda`,
+  `i2c0_scl`), pulled up to 3.3 V. The firmware finds the chip at 0x48 or 0x49
+  (the ADDR pin) by itself and silences it with its own soft mute while the
+  sound goes to a Bluetooth speaker or to S/PDIF; the log says "ES9038Q2M on
+  I2C". Nothing else in the chip is changed - neither the volume nor the
+  filter. If the board already has a microcontroller of its own on those
+  pins, do not wire them to the ESP32: two masters on one bus get in each
+  other's way.
+
 ### S/PDIF out
 
 A digital output to a receiver or an external DAC, over one wire: coaxial or
-optical. No extra chip: the S3 makes the signal itself, on any free pin.
+optical. No extra chip: the S3 makes the signal itself, on a free pin - but
+not GPIO 0. The coaxial divider pulls the pin to ground, and GPIO 0 at ground
+at power-on puts the S3 into download mode: the radio does not start. The
+configurator will not take that pin.
 
 ```c
 #define AUDIO_SPDIF_GPIO 1

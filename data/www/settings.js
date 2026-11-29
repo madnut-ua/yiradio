@@ -166,6 +166,8 @@
     {field: 'alarm_off_enabled', kind: 'switch', node: document.querySelector('#device-alarm-off')},
     {field: 'alarm_off_time', kind: 'text', node: document.querySelector('#device-alarm-off-time'),
      row: document.querySelector('#device-alarm-off-time-row'), whenOn: 'alarm_off_enabled'},
+    // Ungated: the sleep timer ends the same way, switch-off alarm or not.
+    {field: 'timer_off', kind: 'choice', node: document.querySelector('#device-timer-off')},
     {field: 'flip_vertical', kind: 'switch', node: document.querySelector('#device-flip-vertical')},
     {field: 'flip_horizontal', kind: 'switch',
      node: document.querySelector('#device-flip-horizontal')},
@@ -185,6 +187,9 @@
      row: document.querySelector('#device-theme-accent-row'), when: {field: 'theme', is: 'custom'}},
     {field: 'theme_saver', kind: 'text', node: document.querySelector('#device-theme-saver'),
      row: document.querySelector('#device-theme-saver-row'), when: {field: 'theme', is: 'custom'}},
+    // The lit icon in the player's row of sources.
+    {field: 'theme_source', kind: 'text', node: document.querySelector('#device-theme-source'),
+     row: document.querySelector('#device-theme-source-row'), when: {field: 'theme', is: 'custom'}},
     {field: 'volume_step', kind: 'number', node: deviceVolumeStep,
      output: document.querySelector('#device-volume-step-value')},
     {field: 'fm_gain', kind: 'number', node: deviceFmGain,

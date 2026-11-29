@@ -905,6 +905,22 @@ static uint32_t s_volume_changed_ms;
  * meanwhile - see the poll loop. */
 static bool s_sleep_fading;
 static uint32_t s_sleep_fade_started_ms;
+/* Where the fade starts, taken when it does. Read again on every step it
+ * would move: the alarm's hold below ends as soon as the fade has moved the
+ * volume off the alarm's level, and the fade would jump to the listener's
+ * own level halfway down. */
+static uint8_t s_sleep_fade_from;
+/* The end of a fade in the pause mode (device_timer_off_t): the pause posted
+ * and waited for with the volume held at zero, since put back while the
+ * stream still plays it would be heard at full level for the moment the
+ * pause takes. */
+static bool s_sleep_pausing;
+static uint32_t s_sleep_pause_sent_ms;
+/* The power mark says POWER_MARK_PAUSED: the timer stopped the sound, or the
+ * power came back to a radio whose sound was off. The first sound after it
+ * puts AWAKE back, so a cut then resumes what plays - written once each way,
+ * not on every pass. */
+static bool s_power_mark_paused;
 static bool s_brightness_save_pending;
 static uint32_t s_brightness_changed_ms;
 /* The tone controls turned on this screen: heard at once, saved once the
@@ -930,6 +946,18 @@ static bool s_alarm_boot_dark;
  * moves the volume off it, and from then on it is theirs. */
 static bool s_alarm_volume_held;
 static uint8_t s_alarm_volume;
+/* The alarm comes up from silence over ALARM_RISE_MS, in both of the ways
+ * the radio can be lying in wait - asleep or with its sound paused - and
+ * counted from the first sound rather than from the minute: a station takes
+ * seconds to connect, a resumed source can wait a minute for the network,
+ * and a rise spent on silence is a jump. Up to UI_ALARM_RISE_WAIT_MS, after
+ * which it rises anyway rather than leave a quiet radio that later plays at
+ * zero. */
+static bool s_alarm_rising;
+static bool s_alarm_rise_started;
+static uint32_t s_alarm_rise_started_ms;
+static uint32_t s_alarm_rang_ms;
+#define UI_ALARM_RISE_WAIT_MS 60000U
 /* The switch-off alarm's one-per-minute, which starts disarmed: switched on
  * during its minute, the radio is left on. */
 static alarm_guard_t s_alarm_off_guard;
@@ -3378,8 +3406,17 @@ static void ui_update_fm_status(const player_snapshot_t *snapshot)
     if (ui_fm_tune_is_active(&s_fm_tune) && !s_fm_tune_following) {
         player_fm_frequency_text(ui_fm_tune_khz(&s_fm_tune), digits, sizeof(digits));
     } else {
+        /* The screen turns to FM on the press, before the player has, and
+         * until it does the context is the last source's - a station's name,
+         * whose letters the seven-segment face does not have: LVGL drew a
+         * white box for each of them where the frequency was about to come.
+         * Only a word the face can draw is taken; until then the row is
+         * blank. */
         size_t length = strcspn(snapshot->context, " ");
-        if (length >= sizeof(digits)) length = sizeof(digits) - 1U;
+        if (length >= sizeof(digits) ||
+            strspn(snapshot->context, "0123456789.") != length) {
+            length = 0U;
+        }
         memcpy(digits, snapshot->context, length);
         digits[length] = '\0';
     }
@@ -5971,6 +6008,8 @@ static void ui_create_source_screen(void)
     lv_obj_set_pos(s_source_fm_digits, UI_SRC_TEXT_X, UI_SRC_ROW_TITLE);
     lv_obj_set_size(s_source_fm_digits, UI_SRC_TEXT_W, UI_SRC_FM_DIGITS_PX);
     lv_obj_set_style_text_font(s_source_fm_digits, UI_FONT_FM_DIGITS, 0);
+    // Not LVGL's "Text": the face has no letters, and each would be a box.
+    lv_label_set_text(s_source_fm_digits, "");
     ui_paint(s_source_fm_digits, UI_PAINT_TEXT, UI_ROLE_TEXT, 0);
     lv_label_set_long_mode(s_source_fm_digits, LV_LABEL_LONG_CLIP);
     lv_obj_add_flag(s_source_fm_digits, LV_OBJ_FLAG_HIDDEN);
@@ -6012,7 +6051,7 @@ static void ui_create_source_screen(void)
     ui_paint(s_source_stream, UI_PAINT_TEXT, UI_ROLE_DIM, 0);
 
 #if UI_SRC_SOURCE_ROW
-    /* Grey frames and marks, the lit one's frame and mark in the accent with
+    /* Grey frames and marks, the lit one's frame and mark in its own colour with
      * nothing filled in between. The colour is the state's, so lighting a
      * frame swaps no style. Filled in, and shown, by ui_update_source_row(). */
     for (unsigned slot = 0U; slot < UI_SRC_SOURCE_MAX; ++slot) {
@@ -6026,12 +6065,12 @@ static void ui_create_source_screen(void)
         lv_obj_set_style_radius(box, 3, 0);
         lv_obj_set_style_pad_all(box, 0, 0);
         ui_paint(box, UI_PAINT_BORDER, UI_ROLE_DIM, 0);
-        ui_paint(box, UI_PAINT_BORDER, UI_ROLE_ACCENT, LV_STATE_CHECKED);
+        ui_paint(box, UI_PAINT_BORDER, UI_ROLE_SOURCE, LV_STATE_CHECKED);
         lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
         lv_obj_t *mark = lv_image_create(box);
         ui_paint(mark, UI_PAINT_RECOLOR, UI_SRC_SOURCE_QUIET ? UI_ROLE_FEED_FAR : UI_ROLE_DIM, 0);
-        ui_paint(mark, UI_PAINT_RECOLOR, UI_ROLE_ACCENT, LV_STATE_CHECKED);
+        ui_paint(mark, UI_PAINT_RECOLOR, UI_ROLE_SOURCE, LV_STATE_CHECKED);
         lv_obj_set_style_image_recolor_opa(mark, LV_OPA_COVER, 0);
         lv_obj_center(mark);
         s_source_row_box[slot] = box;
@@ -6197,6 +6236,10 @@ static void ui_create_source_screen(void)
 
     s_source_volume = lv_label_create(s_source_screen);
     lv_obj_set_pos(s_source_volume, UI_SRC_VOLUME_TEXT_X, UI_SRC_VOLUME_TEXT_Y);
+#ifdef UI_SRC_VOLUME_TEXT_RIGHT
+    lv_obj_set_width(s_source_volume, UI_SRC_VOLUME_TEXT_RIGHT - UI_SRC_VOLUME_TEXT_X);
+    lv_obj_set_style_text_align(s_source_volume, LV_TEXT_ALIGN_RIGHT, 0);
+#endif
     ui_paint(s_source_volume, UI_PAINT_TEXT, UI_ROLE_SECONDARY, 0);
     lv_label_set_text(s_source_volume, "");
     /* Right-aligned on the volume figure's right edge, in the strip between
@@ -6739,11 +6782,8 @@ static void ui_apply_seek_visual(bool seeking)
  * became known - there is no scale to aim along. */
 static bool ui_seek_available(void)
 {
-    if (!audio_source_is_files(ui_player_state_source(&s_player_ui))) return false;
     if (ui_player_state_playback(&s_player_ui) != PLAYER_PLAYBACK_PLAYING) return false;
-    uint32_t elapsed = 0U;
-    uint32_t total = 0U;
-    return player_control_track_progress(&elapsed, &total) && total > 0U;
+    return player_control_track_seekable();
 }
 
 /* Opens the mode. Playback is deliberately left running: an earlier version
@@ -7091,6 +7131,74 @@ static void ui_enter_deep_sleep(void)
     board_deep_sleep(wake_after);  /* does not return */
 }
 
+/* The fade's start, for the sleep timer and the switch-off alarm alike. From
+ * the level that is playing: the alarm's, while it stands, is not the
+ * listener's, and a fade that jumped to theirs first would be heard as the
+ * radio getting louder before it went quiet. */
+static void ui_sleep_fade_begin(uint32_t now_ms)
+{
+    s_sleep_fading = true;
+    s_sleep_pausing = false;
+    s_sleep_fade_started_ms = now_ms;
+    s_sleep_fade_from = board_audio_volume();
+    s_alarm_rising = false;
+}
+
+/* The pause mode's end of the fade: what the play key does on the player.
+ * Only a playing source takes a pause; one still connecting or trying again
+ * would come back on its own in the night, so it is stopped instead, the way
+ * leaving the player stops it. */
+static void ui_sleep_pause_start(uint32_t now_ms)
+{
+    player_snapshot_t snapshot;
+    player_control_get_snapshot(&snapshot);
+    if (snapshot.playback_state == PLAYER_PLAYBACK_PLAYING) {
+        const player_command_t pause = {
+            .kind = PLAYER_COMMAND_PAUSE,
+            .source = AUDIO_SOURCE_NONE,
+            .item_index = PLAYER_ITEM_NONE,
+        };
+        // Straight to the controller when the view machine is busy with another.
+        if (!ui_submit_player_command(&pause)) (void)player_control_post(&pause);
+    } else if (snapshot.playback_state == PLAYER_PLAYBACK_CONNECTING ||
+               snapshot.playback_state == PLAYER_PLAYBACK_RECONNECTING) {
+        ui_show_menu();
+    }
+    s_sleep_pausing = true;
+    s_sleep_pause_sent_ms = now_ms;
+}
+
+/* Waits for the sound to have stopped, then gives the listener their volume
+ * back and leaves everything else running. A source that will not pause in
+ * time is stopped outright: the volume cannot stay at zero - the poll loop
+ * would save it as theirs - and cannot come back over a playing stream. */
+static void ui_sleep_pause_step(uint32_t now_ms)
+{
+    player_snapshot_t snapshot;
+    player_control_get_snapshot(&snapshot);
+    const bool sounding = snapshot.playback_state == PLAYER_PLAYBACK_PLAYING ||
+                          snapshot.playback_state == PLAYER_PLAYBACK_CONNECTING ||
+                          snapshot.playback_state == PLAYER_PLAYBACK_RECONNECTING;
+    if (sounding && (uint32_t)(now_ms - s_sleep_pause_sent_ms) < UI_SLEEP_STOP_WAIT_MS) return;
+    if (sounding) {
+        ESP_LOGW(TAG, "sleep: the source did not pause; stopping it");
+        const player_command_t stop = {
+            .kind = PLAYER_COMMAND_STOP_SOURCE,
+            .source = AUDIO_SOURCE_NONE,
+            .item_index = PLAYER_ITEM_NONE,
+        };
+        (void)player_control_post(&stop);
+    }
+    s_sleep_pausing = false;
+    s_sleep_fading = false;
+    s_alarm_volume_held = false;
+    board_audio_set_volume(s_device_settings.volume);
+    // For SmartStart: a cut in the night comes back to this, not to the music.
+    power_mark_write(POWER_MARK_PAUSED);
+    s_power_mark_paused = true;
+    ESP_LOGI(TAG, "sleep: the sound paused; the rest runs on");
+}
+
 /* One pass of the sleep timer's fade; the last one sends the board to sleep.
  * Driven from the poll loop rather than by sleeping inside a loop of its own,
  * because the screen and the buttons have to stay alive through it: ten
@@ -7098,12 +7206,18 @@ static void ui_enter_deep_sleep(void)
  * still awake has to be able to stop it. */
 static void ui_sleep_fade_step(uint32_t now_ms)
 {
+    if (s_sleep_pausing) {
+        ui_sleep_pause_step(now_ms);
+        return;
+    }
     const uint8_t chosen = s_device_settings.volume;
-    /* From the level that is playing: the alarm's, while it stands, is not
-     * the listener's, and a fade that jumped to theirs first would be heard
-     * as the radio getting louder before it went quiet. */
-    const uint8_t from = s_alarm_volume_held ? s_alarm_volume : chosen;
+    const uint8_t from = s_sleep_fade_from;
     const uint32_t elapsed_ms = now_ms - s_sleep_fade_started_ms;
+    if (elapsed_ms >= UI_SLEEP_FADE_MS && s_device_settings.timer_off == DEVICE_TIMER_OFF_PAUSE) {
+        board_audio_set_volume(0U);
+        ui_sleep_pause_start(now_ms);
+        return;
+    }
     if (elapsed_ms >= UI_SLEEP_FADE_MS) {
         /* Put back before anything else: ui_enter_deep_sleep() writes a
          * volume that was waiting to be saved, and the one it must never
@@ -7126,6 +7240,7 @@ static void ui_sleep_fade_cancel(void)
 {
     if (!s_sleep_fading) return;
     s_sleep_fading = false;
+    s_sleep_pausing = false;
     board_audio_set_volume(s_device_settings.volume);
     ESP_LOGI(TAG, "sleep timer cancelled by a key press");
 }
@@ -9058,7 +9173,8 @@ static void ui_sync_player_snapshot(const player_snapshot_t *snapshot)
         }
     }
     if (ui_seek_is_active(&s_player_seek) &&
-        (!audio_source_is_files(snapshot->active_source) ||
+        ((!audio_source_is_files(snapshot->active_source) &&
+          snapshot->active_source != AUDIO_SOURCE_DLNA) ||
          snapshot->playback_state == PLAYER_PLAYBACK_STOPPED ||
          snapshot->playback_state == PLAYER_PLAYBACK_ERROR)) {
         ui_end_seek();
@@ -9627,6 +9743,33 @@ static void ui_alarm_poll(uint32_t now_ms)
     s_alarm_ring_started_ms = now_ms;
 }
 
+/* One step of the alarm's rise. Anything that moves the volume off the
+ * alarm's level - the knob, the page, a phone - ends the rise where it is:
+ * the level is theirs from then on, as the hold already says. */
+static void ui_alarm_rise_step(const player_snapshot_t *snapshot, uint32_t now_ms)
+{
+    if (!s_alarm_rising) return;
+    if (!s_alarm_volume_held || board_audio_volume() != s_alarm_volume) {
+        s_alarm_rising = false;
+        return;
+    }
+    if (!s_alarm_rise_started) {
+        if (snapshot->playback_state != PLAYER_PLAYBACK_PLAYING &&
+            (uint32_t)(now_ms - s_alarm_rang_ms) < UI_ALARM_RISE_WAIT_MS) {
+            return;
+        }
+        s_alarm_rise_started = true;
+        s_alarm_rise_started_ms = now_ms;
+    }
+    const uint8_t target = s_device_settings.alarm.volume;
+    const uint8_t level = alarm_rise_volume(target, now_ms - s_alarm_rise_started_ms);
+    if (level != s_alarm_volume) {
+        board_audio_set_volume(level);
+        s_alarm_volume = level;
+    }
+    if (level == target) s_alarm_rising = false;
+}
+
 /* The alarm going off. Held back until there is a network, the way autoplay
  * is and for the same reason: player_control_decide() answers INVALID for a
  * network source while the Wi-Fi is down, and the command would be dropped
@@ -9663,9 +9806,12 @@ static void ui_alarm_ring_step(const player_snapshot_t *snapshot)
      * made pending. Waking quietly must not cost the listener the level they
      * set last night, and a reboot has to come back to theirs and not to
      * this one. */
-    board_audio_set_volume(s_device_settings.alarm.volume);
-    s_alarm_volume = s_device_settings.alarm.volume;
+    board_audio_set_volume(0U);
+    s_alarm_volume = 0U;
     s_alarm_volume_held = true;
+    s_alarm_rising = true;
+    s_alarm_rise_started = false;
+    s_alarm_rang_ms = ui_tick_get_ms();
 
     /* Nothing else may start on top of it: autoplay is still waiting for the
      * network at this point on an alarm boot, and would resume last night's
@@ -9766,8 +9912,7 @@ static void ui_alarm_stop_poll(uint32_t now_ms)
     }
     if (s_sleep_fading) return;
     ESP_LOGI(TAG, "alarm: switch-off time; fading out");
-    s_sleep_fading = true;
-    s_sleep_fade_started_ms = now_ms;
+    ui_sleep_fade_begin(now_ms);
 }
 
 /* Runs every poll, not only when something changed: the meter is an animation,
@@ -9839,6 +9984,14 @@ typedef enum {
 #define UI_TOUCH_AIM_Y_PX 12
 // A number moved sideways: the width of the panel covers a brightness end to end.
 #define UI_TOUCH_VALUE_STEP_PX 16
+/* The scrubber's: fine enough that the bar moves with the finger rather than
+ * in jumps of a value step - see ui_touch_drag_player(). */
+#define UI_TOUCH_SEEK_STEP_PX 4
+/* How long after a scrubbing finger leaves the jump is made: long enough to
+ * put the finger back and adjust, short enough to read as the release doing
+ * it. A tap to confirm on top of the drag was one touch too many (Ден,
+ * 2026-11-24). */
+#define UI_TOUCH_SEEK_COMMIT_MS 600U
 /* The settings' arrows, wider than they are drawn and two rows tall each: a
  * finger aimed at one 20 px mark lands anywhere over 44 px. Repeating no faster
  * than the list can be redrawn, or a release would leave steps still to come. */
@@ -10123,6 +10276,12 @@ static bool ui_touch_player_in_mode(void)
     return ui_seek_is_active(&s_player_seek) || ui_fm_tune_is_active(&s_fm_tune);
 }
 
+/* Where a drag in the scrubber began: the target when the finger came down,
+ * and how far it has gone since. Armed again on every press. */
+static bool s_seek_drag_armed;
+static uint32_t s_seek_drag_from;
+static int s_seek_drag_px;
+
 static void ui_touch_drag_player(const ui_touch_event_t *event)
 {
     const int steps = event->steps;
@@ -10132,7 +10291,20 @@ static void ui_touch_drag_player(const ui_touch_event_t *event)
     }
     const bool sideways = event->axis == UI_TOUCH_AXIS_HORIZONTAL;
     if (ui_touch_player_in_mode()) {
-        if (sideways) {
+        if (sideways && ui_seek_is_active(&s_player_seek)) {
+            /* The bar under the finger rather than a click per step: the
+             * encoder's step is a sixtieth of the track, which drawn by a
+             * finger left the bar halfway when the finger reached the edge. */
+            if (!s_seek_drag_armed) {
+                s_seek_drag_armed = true;
+                s_seek_drag_from = ui_seek_target(&s_player_seek);
+                s_seek_drag_px = 0;
+            }
+            s_seek_drag_px += steps * UI_TOUCH_SEEK_STEP_PX;
+            if (ui_seek_drag(&s_player_seek, s_seek_drag_from, s_seek_drag_px, UI_SRC_BODY_W)) {
+                ui_update_footer();
+            }
+        } else if (sideways) {
             ui_touch_turn(steps, BOARD_INPUT_ACTION_ENCODER_RIGHT, BOARD_INPUT_ACTION_ENCODER_LEFT);
         } else if (steps < 0 && ui_touch_player_drag(s_touch.start_x, s_touch.start_y, event->axis,
                                                      TFT_WIDTH, TFT_HEIGHT) ==
@@ -10435,10 +10607,32 @@ static void ui_touch_long(ui_touch_target_t target)
     }
 }
 
+/* A scrub released and waiting out UI_TOUCH_SEEK_COMMIT_MS, and the edge
+ * that starts it. */
+static bool s_seek_release_pending;
+static uint32_t s_seek_release_ms;
+static bool s_touch_was_down;
+
 static void ui_touch_poll(void)
 {
     board_touch_point_t point = {0, 0};
     const bool down = board_touch_read(&point);
+    {
+        const uint32_t now = ui_tick_get_ms();
+        if (down) {
+            s_seek_release_pending = false;
+        } else if (s_touch_was_down && s_seek_drag_armed && ui_seek_is_active(&s_player_seek)) {
+            s_seek_release_pending = true;
+            s_seek_release_ms = now;
+        }
+        s_touch_was_down = down;
+        if (s_seek_release_pending &&
+            (uint32_t)(now - s_seek_release_ms) >= UI_TOUCH_SEEK_COMMIT_MS) {
+            s_seek_release_pending = false;
+            // Not if the mode closed meanwhile - a key, or the track ended.
+            if (ui_seek_is_active(&s_player_seek)) ui_commit_seek();
+        }
+    }
     // Unsigned: an unguarded touch at the very top would come out at the bottom.
     point.y = point.y > UI_TOUCH_AIM_Y_PX ? (uint16_t)(point.y - UI_TOUCH_AIM_Y_PX) : 0U;
     const ui_touch_target_t target = ui_touch_target();
@@ -10454,7 +10648,9 @@ static void ui_touch_poll(void)
     }
     const bool sideways = ui_touch_gesture_axis(&s_touch) == UI_TOUCH_AXIS_HORIZONTAL;
     const int player_step_px =
-        sideways ? (ui_touch_player_in_mode() ? UI_TOUCH_VALUE_STEP_PX : UI_TOUCH_SWIPE_PX)
+        sideways ? (ui_seek_is_active(&s_player_seek) ? UI_TOUCH_SEEK_STEP_PX
+                    : ui_touch_player_in_mode()       ? UI_TOUCH_VALUE_STEP_PX
+                                                      : UI_TOUCH_SWIPE_PX)
         : ui_touch_player_drag(s_touch.start_x, s_touch.start_y, UI_TOUCH_AXIS_VERTICAL, TFT_WIDTH,
                                TFT_HEIGHT) == UI_TOUCH_PLAYER_VOLUME
             ? UI_TOUCH_VOLUME_STEP_PX
@@ -10499,6 +10695,7 @@ static void ui_touch_poll(void)
     switch (event.kind) {
     case UI_TOUCH_EVENT_PRESSED:
         s_touch_quick_scrolled = false;
+        s_seek_drag_armed = false;
         /* A finger is somebody at the controls on any screen, and a press that
          * only brings a resting screen back goes no further - as a key's does,
          * which is the same two questions asked in ui_handle_input(). */
@@ -10669,14 +10866,14 @@ static void ui_task(void *arg)
          * clock. Taking the expiry is what disarms it, so this can only start
          * the fade once. */
         if (!s_sleep_fading && sleep_timer_service_take_expired()) {
-            s_sleep_fading = true;
-            s_sleep_fade_started_ms = ui_tick_get_ms();
+            ui_sleep_fade_begin(ui_tick_get_ms());
             ESP_LOGI(TAG, "sleep timer expired; fading out");
         }
         if (s_sleep_fading) ui_sleep_fade_step(ui_tick_get_ms());
         /* The alarm watches the same clock in the same pass. Not while the
-         * sleep timer is fading out: that ends in a deep sleep a few seconds
-         * from now, and whatever the alarm started would be stopped again. */
+         * sleep timer is fading out: that ends in a deep sleep or a pause a
+         * few seconds from now, and whatever the alarm started would be
+         * stopped again. */
         if (!s_sleep_fading) ui_alarm_poll(ui_tick_get_ms());
         ui_alarm_stop_poll(ui_tick_get_ms());
         if (atomic_exchange_explicit(&s_web_activity, false, memory_order_acq_rel)) {
@@ -10693,6 +10890,11 @@ static void ui_task(void *arg)
         ui_track_previous_source(&snapshot);
         ui_remote_source_poll();
         ui_alarm_ring_step(&snapshot);
+        ui_alarm_rise_step(&snapshot, ui_tick_get_ms());
+        if (s_power_mark_paused && snapshot.playback_state == PLAYER_PLAYBACK_PLAYING) {
+            power_mark_write(POWER_MARK_AWAKE);
+            s_power_mark_paused = false;
+        }
         // Only the strip on screen: the others are on parents LVGL is not
         // drawing, so writing them would be work for nothing.
         {
@@ -11038,7 +11240,11 @@ esp_err_t ui_init(void)
      * the autoplay switch, which is about the power button, as the alarm set
      * to "last source" resumes it. */
     s_autoplay_for_alarm = power_restore_take_resume();
-    s_autoplay_pending = !s_alarm_boot_dark &&
+    /* Back from a power cut into a radio whose sound was off - the timer's
+     * pause, or the schedule's "off" in that mode: nothing starts, autoplay
+     * or not, and the panel shows what it shows with nothing playing. */
+    s_power_mark_paused = power_restore_take_quiet();
+    s_autoplay_pending = !s_alarm_boot_dark && !s_power_mark_paused &&
                          (s_autoplay_for_alarm ? ui_autoplay_decide_resume : ui_autoplay_decide)(
                              &s_device_settings, FILE_BROWSER_MEDIA_READY,
                              FILE_BROWSER_MEDIA_READY, true, BOARD_HAS_YANDEX_MUSIC,

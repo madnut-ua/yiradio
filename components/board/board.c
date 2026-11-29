@@ -30,6 +30,7 @@
 #include "audio_decimate.h"
 #include "max98357a.h"
 #include "audio_spdif.h"
+#include "board_es9038q2m.h"
 #include "board_ssm3582.h"
 #include "ssm3582.h"
 #include "board_config.h"
@@ -80,6 +81,10 @@ _Static_assert(LEDC_TIMER_13_BIT == 13,
 #if defined(PERIPHERAL_POWER_GPIO) && !defined(PERIPHERAL_POWER_ON_LEVEL)
 #error "PERIPHERAL_POWER_GPIO also needs PERIPHERAL_POWER_ON_LEVEL: which level feeds the board"
 #endif
+// The same rule board_config.c reports for a board.csv: see BOARD_ISSUE_SPDIF_ON_BOOT_PIN.
+#if defined(AUDIO_SPDIF_GPIO) && (AUDIO_SPDIF_GPIO == 0)
+#error "AUDIO_SPDIF_GPIO 0: the coaxial divider holds it low at reset, which is download mode - pick another pin"
+#endif
 /* The wiring: out of the `board` partition when it holds one the rules
  * accept, out of board_options.h otherwise - see board_config_load(). Read
  * at every use rather than copied, since it never changes after boot. */
@@ -88,8 +93,8 @@ static const board_config_t *wiring(void)
     return board_config_get();
 }
 
-/* The SSM3582 in the DAC's place: picked in board.csv, so a run-time
- * question rather than the build's AUDIO_DAC. */
+/* The SSM3582 and the ES9038Q2M in the DAC's place: picked in board.csv, so a
+ * run-time question rather than the build's AUDIO_DAC. */
 static bool board_dac_is_ssm3582(void)
 {
     return wiring()->dac == DAC_SSM3582;
@@ -109,6 +114,11 @@ static size_t s_shaped_rest_length;
 static esp_err_t board_max_write(const void *pcm, size_t length, size_t *written,
                                   TickType_t wait);
 
+static bool board_dac_is_es9038q2m(void)
+{
+    return wiring()->dac == DAC_ES9038Q2M;
+}
+
 // For the log: the chip the wiring names, which the build's name may not be.
 static const char *board_dac_name(void)
 {
@@ -117,6 +127,7 @@ static const char *board_dac_name(void)
     case DAC_MAX98357A: return "MAX98357A";
     case DAC_PCM5102: return "PCM5102";
     case DAC_SSM3582: return "SSM3582";
+    case DAC_ES9038Q2M: return "ES9038Q2M";
     case DAC_UDA1334A: return "UDA1334A";
     default: return BOARD_DAC_NAME;
     }
@@ -922,7 +933,7 @@ static esp_err_t board_audio_create_channel(uint32_t sample_rate)
 
     i2s_std_config_t std_config = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(bus_rate),
-        /* Both DACs here take the Philips I2S timing: audio data is delayed
+        /* The DACs here take the Philips I2S timing: audio data is delayed
          * by one BCLK after the LRCK edge. MSB/left-justified timing shifts
          * every sample by one bit and is not the interface selected on this
          * board - a UDA1334A module strapped for it plays noise. */
@@ -946,23 +957,25 @@ static esp_err_t board_audio_create_channel(uint32_t sample_rate)
             },
         },
     };
-    /* Both DACs take a 32 x Fs BCLK with 16-bit stereo I2S. Keeping the
-     * slot equal to the decoded sample width avoids padding and halves the
-     * BCLK edge rate compared with 32-bit slots. An ADC is the exception: it
-     * sends a 24-bit word per channel and is a slave of the BCLK, and half a
-     * frame of 16 clocks has no room for it - a PCM1808 wants 64 x Fs. The
-     * data stays 16 bits wide, left-aligned in the slot, so the DAC and the
-     * samples read back are as they were; only the clock is twice as fast, and
-     * only while the input is made. */
-    /* The SSM3582 is the other: it takes no 32 x Fs clock at any rate
-     * (its datasheet, table 13), so its slots are always the wide ones. */
+    /* The PCM5102 and the UDA1334A take a 32 x Fs BCLK with 16-bit stereo I2S.
+     * Keeping the slot equal to the decoded sample width avoids padding and
+     * halves the BCLK edge rate compared with 32-bit slots. An ADC is the
+     * exception: it sends a 24-bit word per channel and is a slave of the BCLK,
+     * and half a frame of 16 clocks has no room for it - a PCM1808 wants
+     * 64 x Fs. The data stays 16 bits wide, left-aligned in the slot, so the
+     * DAC and the samples read back are as they were; only the clock is twice
+     * as fast, and only while the input is made. */
+    /* The SSM3582 takes no 32 x Fs clock at any rate (its datasheet, table 13),
+     * so its slots are always the wide ones. So are an ES9038Q2M board's: it
+     * runs off its own crystal and expects a 32-bit word, and in 16-bit slots
+     * a forum user's board rasped (2026-11-26). */
     /* And the Bluetooth module, which follows this bus as a slave: in 16-bit
      * slots its sound hissed, worse with the treble up, on a forum user's
      * PCM5102, while the SSM3582's 32-bit slots played it clean - through a
      * PCM5102 too (2026-11-10). bt_link tells the module the same width. */
     const bool through_adc = capture && !s_capture_from_bt && board_has_adc();
     const bool wide_slots = through_adc || (capture && s_capture_from_bt) ||
-                            board_dac_is_ssm3582();
+                            board_dac_is_ssm3582() || board_dac_is_es9038q2m();
     std_config.slot_cfg.slot_bit_width =
         wide_slots ? I2S_SLOT_BIT_WIDTH_32BIT : (i2s_slot_bit_width_t)I2S_SLOT_BIT_WIDTH;
     /* The word-select's width follows the slot: left at the 16 bits of the data
@@ -1089,6 +1102,8 @@ static void board_amp_apply(void)
 static void board_dac_mute_apply(void)
 {
     board_amp_apply();
+    // The register's mute, on a decoder board whose I2C someone wired out.
+    if (board_dac_is_es9038q2m()) board_es9038q2m_set_muted(board_dac_silenced());
     const int8_t pin = wiring()->dac_mute;
     if (pin < 0) return;
     /* XSMT on the PCM5102A: low is mute, and the chip ramps the output down
@@ -1145,6 +1160,11 @@ static esp_err_t board_audio_init(void)
     if (board_dac_is_ssm3582()) {
         (void)board_ssm3582_init(wiring()->dac_address, wiring()->dac_gain,
                                  AUDIO_DEFAULT_SAMPLE_RATE);
+    }
+    /* And its mute put right at once: the chip keeps its registers through a
+     * reset of the S3 alone, so a boot that went down muted would stay so. */
+    if (board_dac_is_es9038q2m() && board_es9038q2m_init() == ESP_OK) {
+        board_es9038q2m_set_muted(board_dac_silenced());
     }
     return board_audio_create_channel(AUDIO_DEFAULT_SAMPLE_RATE);
 }
@@ -1998,7 +2018,8 @@ esp_err_t board_audio_capture_select(bool from_bluetooth)
 
 uint8_t board_audio_slot_bits(void)
 {
-    return board_dac_is_ssm3582() ? 32U : (uint8_t)I2S_SLOT_BIT_WIDTH;
+    return board_dac_is_ssm3582() || board_dac_is_es9038q2m()
+               ? 32U : (uint8_t)I2S_SLOT_BIT_WIDTH;
 }
 
 uint8_t board_audio_bt_capture_slot_bits(void)
@@ -2546,7 +2567,9 @@ esp_err_t board_display_set_rotation(bool flip_vertical, bool flip_horizontal)
     s_scroll_flipped = TFT_WIDTH > TFT_HEIGHT ? flip_horizontal : flip_vertical;
     board_touch_set_mirror(flip_horizontal != (bool)TFT_MIRROR_X,
                            flip_vertical != (bool)TFT_MIRROR_Y);
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, flip_horizontal != (bool)TFT_MIRROR_X,
+    const bool mirror_x =
+        (flip_horizontal != (bool)TFT_MIRROR_X) != (bool)TFT_PANEL_MIRRORS_X;
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, mirror_x,
                                              flip_vertical != (bool)TFT_MIRROR_Y),
                         TAG, "mirror failed");
     /* The window moves with the mirror, which reads the controller from its

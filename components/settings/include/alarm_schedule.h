@@ -148,6 +148,16 @@ bool alarm_off_guard_take_due(alarm_guard_t *guard, const alarm_off_t *off, int 
  * again - so the last hop just stays awake. */
 #define ALARM_MIN_SLEEP_SECONDS 30U
 
+/* How long the alarm takes to come up from silence to its volume. Fixed, not
+ * a setting: users asked for the radio to wake them gently, not for one
+ * more number to choose (Ден, 2026-11-28). */
+#define ALARM_RISE_MS 15000U
+
+/* The volume `elapsed_ms` into the rise towards `target`: 0 at the start,
+ * straight up, `target` from ALARM_RISE_MS on. Rounded up, so the first
+ * step that can be heard comes as soon as it can. */
+uint8_t alarm_rise_volume(uint8_t target, uint32_t elapsed_ms);
+
 /* The lead for the hop being taken now: the long one while there is still
  * room for a quiet check before it, the short one otherwise. */
 uint32_t alarm_hop_lead_seconds(uint32_t seconds_to_alarm);
@@ -199,6 +209,10 @@ typedef enum {
     /* The schedule decides, and the clock is not known yet: sleep a while
      * and ask again - a router that lost the same power takes minutes. */
     POWER_RESTORE_WAIT_FOR_CLOCK,
+    /* Boot, and start nothing: where the timer's end is a pause rather than
+     * a sleep (device_timer_off_t), what was off is a radio awake with its
+     * sound stopped - the clock on the panel, no music. */
+    POWER_RESTORE_QUIET,
 } power_restore_action_t;
 
 /* What the mark the board keeps across the cut says. */
@@ -207,15 +221,21 @@ typedef enum {
     POWER_MARK_ASLEEP = 1,
     /* Asleep after a power-on, waiting for a clock to decide by. */
     POWER_MARK_WAITING = 2,
+    /* Awake, its sound paused by the sleep timer or the switch-off, and not
+     * played since. */
+    POWER_MARK_PAUSED = 3,
 } power_mark_t;
 
 /* How long POWER_RESTORE_WAIT_FOR_CLOCK sleeps before asking again. */
 #define POWER_RESTORE_RETRY_SECONDS 300U
 
+/* `pause_mode` is the timer ending in a pause: the schedule's "off" is then
+ * POWER_RESTORE_QUIET rather than a sleep. */
 power_restore_action_t power_restore_decide(bool enabled, bool powered_on, power_mark_t mark,
                                             const alarm_config_t *alarm,
-                                            const alarm_off_t *off, bool clock_valid,
-                                            int weekday, int hour, int minute);
+                                            const alarm_off_t *off, bool pause_mode,
+                                            bool clock_valid, int weekday, int hour,
+                                            int minute);
 
 #ifdef ESP_PLATFORM
 /* This boot exists because the alarm is about to go off.
@@ -240,6 +260,11 @@ void power_mark_write(power_mark_t mark);
  * resume it past the autoplay switch. Set and taken like the alarm's. */
 void power_restore_mark_resume(void);
 bool power_restore_take_resume(void);
+/* This boot came back from a power cut into a radio whose sound was off:
+ * start nothing. Set and taken the same way. */
+void power_restore_mark_quiet(void);
+bool power_restore_quiet_pending(void);
+bool power_restore_take_quiet(void);
 #endif
 
 /* "HH:MM" both ways, since the setting is stored and sent as text. The parser

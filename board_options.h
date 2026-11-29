@@ -139,6 +139,9 @@
 /* Alternative: DAC_MAX98357A, Philips I2S without I2C.
  * GAIN and mono are hardware straps. Q1: AMP_GPIO15, ON_LEVEL0. */
 #define AUDIO_MAX98357A_CEILING_DBFS (-12)
+/* DAC_ES9038Q2M instead: a four-wire decoder board (DATA, FSCLK = LRCK, BCLK,
+ * GND) that clocks itself and needs no MCLK. Its slots are 32 bits wide,
+ * BCLK = 64 x Fs; the data in them stays the 16-bit PCM jRadio sends. */
 
 #define I2S_DOUT_GPIO 16
 #define I2S_BCLK_GPIO 18
@@ -349,7 +352,8 @@
  * when not wired: the output then plays on regardless. */
 /* #define AUDIO_DAC_MUTE_GPIO 15 */
 /* An S/PDIF output beside the DAC; the settings choose which one plays.
- * Any free GPIO. Coaxial through a divider to the 0.5 V the input expects:
+ * Any free GPIO but 0: the divider holds it near ground, and GPIO 0 low at
+ * reset is download mode - the radio never starts. Coaxial through a divider to the 0.5 V the input expects:
  * GPIO - 220 R - node, node - 100 R - GND, node - 100 nF - RCA centre, RCA
  * shield to GND. Optical: a 3.3 V Toslink transmitter's input on the pin. Above 48 kHz the stream goes out at half or a quarter of
  * its rate - the S3 has no audio PLL, and a 96 kHz line from its divider
