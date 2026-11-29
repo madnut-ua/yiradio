@@ -1,0 +1,31 @@
+name: host tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch ESP-IDF cJSON sources
+        uses: actions/checkout@v7
+        with:
+          repository: espressif/esp-idf
+          ref: v5.5.5
+          path: .ci/esp-idf
+          sparse-checkout: components/json
+      - name: Initialize cJSON
+        run: git -C .ci/esp-idf submodule update --init --depth 1 components/json/cJSON
+      - name: Run host tests with sanitizers
+        env:
+          IDF_PATH: ${{ github.workspace }}/.ci/esp-idf
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1
+        run: bash tests/run_host_tests.sh
